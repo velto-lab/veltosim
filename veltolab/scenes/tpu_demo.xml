@@ -1,0 +1,51 @@
+<!-- Copyright 2026 VeltoLab (VeltoSim), Apache License 2.0 -->
+<!-- Visual comparison scene: elastic reference vs TPU-45A, TPU-75A, and TPU-95A pads -->
+<mujoco model="veltosim_tpu_demo">
+  <compiler angle="degree"/>
+  <!-- discrete integrator + elliptic cone ensures zero stiffness clipping at dt = 2.0 ms -->
+  <option timestep="0.002" integrator="discrete" solver="Newton" cone="elliptic" fricmix="min" impratio="5"/>
+
+  <visual>
+    <global offwidth="1280" offheight="720"/>
+    <headlight ambient="0.35 0.35 0.35" diffuse="0.7 0.7 0.7" specular="0.2 0.2 0.2"/>
+  </visual>
+
+  <asset>
+    <texture name="grid" type="2d" builtin="checker" rgb1="0.90 0.92 0.94" rgb2="0.80 0.83 0.86" width="512" height="512"/>
+    <material name="floor_mat" texture="grid" texrepeat="12 12" reflectance="0.1"/>
+  </asset>
+
+  <worldbody>
+    <camera name="overview" pos="0 -1.35 0.55" xyaxes="1 0 0 0 0.35 0.93"/>
+    <light pos="0 -0.8 2.0" dir="0 0.3 -1" castshadow="true"/>
+    <geom name="floor" type="plane" size="4 4 0.1" material="floor_mat" friction="1.0 0.005 0.0001"/>
+
+    <!-- Station 1: Impact bounce comparison (drop from 0.35 m) -->
+    <body name="elastic_ref" pos="-0.45 0 0.35">
+      <freejoint/>
+      <geom name="pad_elastic" type="box" size="0.05 0.05 0.015" mass="2.0"
+            rgba="0.85 0.25 0.25 1" priority="1" solref="-15000 -2" solimp="0.95 0.95 0.001"/>
+    </body>
+
+    <body name="tpu_45a" pos="-0.15 0 0.35">
+      <freejoint/>
+      <geom name="pad_45a" type="box" size="0.05 0.05 0.015" mass="2.0"
+            rgba="0.20 0.65 0.85 1" friction="0.70 0.005 0.0001"
+            tpushore="45" tpucompset="0.25" tputhickness="0.030"/>
+    </body>
+
+    <body name="tpu_75a" pos="0.15 0 0.35">
+      <freejoint/>
+      <geom name="pad_75a" type="box" size="0.05 0.05 0.015" mass="2.0"
+            rgba="0.20 0.72 0.45 1" friction="0.62 0.005 0.0001"
+            tpushore="75" tpucompset="0.28" tputhickness="0.030"/>
+    </body>
+
+    <body name="tpu_95a" pos="0.45 0 0.35">
+      <freejoint/>
+      <geom name="pad_95a" type="box" size="0.05 0.05 0.015" mass="2.0"
+            rgba="0.92 0.62 0.15 1" friction="0.55 0.005 0.0001"
+            tpushore="95" tpucompset="0.34" tputhickness="0.030"/>
+    </body>
+  </worldbody>
+</mujoco>

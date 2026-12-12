@@ -1,0 +1,25 @@
+cff-version: 1.2.0
+title: "VeltoSim: Viscoelastic-Viscoplastic Robotics Physics Engine Based on MuJoCo"
+message: "If you use VeltoSim in your research, please cite this software and the upstream MuJoCo paper."
+type: software
+authors:
+  - name: "VeltoLab"
+repository-code: "https://github.com/velto-lab/veltosim"
+license: Apache-2.0
+version: "4.1.1"
+date-released: "2026-12-12"
+references:
+  - type: conference-paper
+    title: "MuJoCo: A physics engine for model-based control"
+    authors:
+      - family-names: "Todorov"
+        given-names: "Emanuel"
+      - family-names: "Erez"
+        given-names: "Tom"
+      - family-names: "Tassa"
+        given-names: "Yuval"
+    collection-title: "2012 IEEE/RSJ International Conference on Intelligent Robots and Systems (IROS)"
+    year: 2012
+    start: 5026
+    end: 5033
+    doi: "10.1109/IROS.2012.6386109"
