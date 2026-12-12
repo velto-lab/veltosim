@@ -3,11 +3,11 @@
   VeltoSim (Core Physics Engine)
 </h1>
 
-> **Status:** Active laboratory release based on **MuJoCo 4.1.1**. The first production physics module — a viscoelastic–viscoplastic contact model for Thermoplastic Polyurethane (TPU) with Archard wear and peak stress telemetry — is implemented, verified (`7/7` core tests passing), and ready for sim-to-real robotics research.
+> **Status:** Active laboratory release built on **MuJoCo 4.1.1**. The core viscoelastic–viscoplastic contact model for Thermoplastic Polyurethane (TPU) — complete with Archard wear and peak stress telemetry — is implemented, verified (`7/7` core tests passing), and ready for sim-to-real robotics work.
 
-**VeltoSim** is VeltoLab's custom C/C++ physics engine and `veltosim-core` Python distribution derived from **MuJoCo**, built to narrow the sim-to-real gap for legged and compliant robots. Stock rigid-body contact solvers approximate every surface through linearised Kelvin–Voigt constraints (`solref` / `solimp`), which works well for metal-on-concrete contacts but misses the strain-stiffening, strong impact hysteresis, and load-dependent softening of 3D-printed elastomers such as **TPU-45A to TPU-98A**.
+**VeltoSim** is VeltoLab's custom C/C++ physics engine and `veltosim-core` Python distribution derived from **MuJoCo**, built to close the sim-to-real gap for legged and compliant robots. It embeds physically grounded elastomer contact mechanics straight into the C++ solver pipeline while remaining fully backward-compatible with standard MJCF scenes. Within our robotics stack, it plays two roles: a high-precision `float64` CPU simulator and reference oracle for hardware validation, and the MJCF compiler front-end for our companion GPU backend, **[VeltoSim Warp](https://github.com/velto-lab/veltosim-warp)**.
 
-Rather than hiding contact inaccuracy behind overly wide Domain Randomisation, VeltoSim embeds physically grounded constitutive models straight into the C++ solver pipeline while remaining fully backward-compatible with standard MJCF scenes. It serves two roles in our robotics stack: a high-precision `float64` CPU simulator and reference oracle for hardware validation, and the MJCF compiler front-end for our companion GPU backend, **[VeltoSim Warp](https://github.com/velto-lab/veltosim-warp)**. Future laboratory modules — custom actuator dynamics, gearbox backlash, and deformable terrain mechanics — will follow the same modular extension pattern.
+The project grew out of a practical headache in legged robotics. Both early prototypes and finished machines routinely use 3D-printed or moulded TPU of varying Shore A hardnesses (**TPU-45A to TPU-98A**) for robot feet, soles, and impact pads. Stock rigid-body contact solvers approximate every surface with linearised Kelvin–Voigt constraints (`solref` / `solimp`), which works well enough for metal on concrete but completely misses how real elastomers behave — nonlinear strain-stiffening, heavy impact hysteresis, load-dependent softening, and how pad durometer and contact area govern grip and slip. Rather than papering over those contact errors with overly broad Domain Randomisation, VeltoSim models the material directly so you can calculate friction, slip, impact damping, and foot–ground interaction far more accurately from the start.
 
 ---
 
@@ -30,18 +30,18 @@ Rather than hiding contact inaccuracy behind overly wide Domain Randomisation, V
 
 ## Architecture & TPU Contact Model
 
-The TPU module integrates an isothermal **Three Network Model (TNM)** across three stages of the MuJoCo lifecycle: model compilation (`mj_setConst`), pre-constraint contact parameterisation (`mj_tpuContactParam`), and post-step state integration (`mj_tpuStepState`). Geoms without TPU XML attributes skip these routines completely and behave identically to upstream MuJoCo 4.1.1.
+The TPU module hooks an isothermal **Three Network Model (TNM)** into three stages of the MuJoCo lifecycle: model compilation (`mj_setConst`), pre-constraint contact parameterisation (`mj_tpuContactParam`), and post-step state integration (`mj_tpuStepState`). Any geom without TPU XML attributes bypasses these routines altogether and behaves identically to upstream MuJoCo 4.1.1.
 
 ### Constitutive Formulation
 
-At compile time, a single Shore A durometer value (`tpushore`) maps to the initial Young's modulus via the **Gent relation**, confined bulk modulus $\kappa$, three parallel hyperelastic–viscoplastic networks (Networks A, B, and C), and a DMTA loss tangent $\tan\delta$:
+At compile time, a single Shore A durometer value (`tpushore`) maps to an initial Young's modulus via the **Gent relation**, a confined bulk modulus $\kappa$, three parallel hyperelastic–viscoplastic networks (Networks A, B, and C), and a DMTA loss tangent $\tan\delta$:
 
-* **Hyperelastic networks (A, B, C):** Each network evaluates uniaxial compressive Cauchy stress using the **Jedynak rational approximation** to the inverse Langevin function $\mathcal{L}^{-1}(x)$, capturing nonlinear strain-stiffening without iterative root-finding.
-* **Confined bulk bottom-out barrier:** Beyond $70\%$ nominal thickness compression, a quadratic volumetric stiffness term scaled by $\kappa$ activates smoothly, preventing soft elastomer pads (`35A`–`50A`) from tunnelling through the floor under heavy impacts.
-* **Patch-count invariance (`min_patch = 4`):** For flat-faced geoms (`box`, `mesh`, `sdf`), effective area per contact point is clamped to at least four patches so edge and corner strikes do not suffer an artificial $4\times$ stiffness spike compared with flat stance.
-* **Viscoplastic flow & Mullins-like softening:** Networks A and B accumulate plastic strains ($\varepsilon_p^A, \varepsilon_p^B$) through a pressure-sensitive power-law flow rule, while Network B's shear modulus $\mu_B$ decays exponentially from $\mu_{Bi}$ towards $\mu_{Bf}$ under load. During unloaded swing phases, viscoelastic strains recover exponentially ($\tau = 0.25\text{ s}$) with zero softening of $\mu_B$ in mid-air.
-* **Coulomb friction & DR preservation:** Leaving `tpucof` negative (`< 0`) preserves standard `geom_friction` and `fricmix` rules so runtime Domain Randomisation works untouched; setting `tpucof >= 0` enforces an explicit TPU friction coefficient.
-* **Wear, stress & clipping telemetry:** Cumulative Archard wear volume ($W = k \cdot F_N \cdot v_{\text{slip}} \cdot \Delta t$), equivalent normal stress ($\sigma_{\max} = F_N / A$), permanent compression set telemetry (`EPSPERM`, intentionally decoupled from contact penetration distance to keep RL episodes Markovian), and solver stiffness clipping ratio (`CLIPRATIO`) are recorded every step.
+- **Hyperelastic networks (A, B, C):** Each network evaluates uniaxial compressive Cauchy stress using the **Jedynak rational approximation** to the inverse Langevin function $\mathcal{L}^{-1}(x)$, giving you nonlinear strain-stiffening without the overhead of iterative root-finding.
+- **Confined bulk bottom-out barrier:** Past $70\%$ nominal thickness compression, a quadratic volumetric stiffness term scaled by $\kappa$ ramps in smoothly, keeping soft elastomer pads (`35A`–`50A`) from tunnelling straight through the floor under heavy impacts.
+- **Patch-count invariance (`min_patch = 4`):** For flat-faced geoms (`box`, `mesh`, `sdf`), the effective area per contact point is clamped to at least four patches so edge and corner strikes don't suffer an artificial $4\times$ stiffness spike compared with flat stance.
+- **Viscoplastic flow & Mullins-like softening:** Networks A and B accumulate plastic strains ($\varepsilon_p^A, \varepsilon_p^B$) via a pressure-sensitive power-law flow rule, while Network B's shear modulus $\mu_B$ decays exponentially from $\mu_{Bi}$ towards $\mu_{Bf}$ under load. During unloaded swing phases, viscoelastic strains recover exponentially ($\tau = 0.25\text{ s}$) with zero softening of $\mu_B$ in mid-air.
+- **Coulomb friction & DR preservation:** Leaving `tpucof` negative (`< 0`) keeps standard `geom_friction` and `fricmix` rules intact so runtime Domain Randomisation works without a hitch; setting `tpucof >= 0` enforces an explicit TPU sliding friction coefficient instead.
+- **Wear, stress & clipping telemetry:** Cumulative Archard wear volume ($W = k \cdot F_N \cdot v_{\text{slip}} \cdot \Delta t$), equivalent normal stress ($\sigma_{\max} = F_N / A$), permanent compression set telemetry (`EPSPERM`, kept deliberately separate from contact penetration distance so RL episodes stay Markovian), and solver stiffness clipping ratio (`CLIPRATIO`) are logged every step.
 
 ---
 
@@ -49,18 +49,18 @@ At compile time, a single Shore A durometer value (`tpushore`) maps to the initi
 
 ### Geom XML Attributes
 
-Add TPU parameters directly to any `<geom>` element:
+Drop TPU parameters straight onto any `<geom>` element:
 
 | Attribute | Type | Default | Description |
 | :--- | :---: | :---: | :--- |
-| `tpushore` | `float` | `0.0` (off) | Shore A hardness (`35`–`98`). Any value `> 0` activates TPU contact physics |
-| `tputhickness` | `float` | Auto (AABB) | Effective elastomer layer thickness $H_0$ in metres (`m`). Falls back to minimum AABB thickness when omitted |
-| `tpucompset` | `float` | Auto (Shore) | Compression set coefficient (`0.0`–`0.95`) scaling `EPSPERM` telemetry; `0` disables permanent set accumulation without affecting TNM |
-| `tpucof` | `float` | `-1.0` (DR) | Explicit sliding COF. Keep negative (`< 0`) to preserve `geom_friction` and `fricmix` for Domain Randomisation |
+| `tpushore` | `float` | `0.0` (off) | Shore A hardness (`35`–`98`). Any value `> 0` switches on TPU contact physics |
+| `tputhickness` | `float` | Auto (AABB) | Effective elastomer layer thickness $H_0$ in metres (`m`). Falls back to minimum AABB thickness if omitted |
+| `tpucompset` | `float` | Auto (Shore) | Compression set coefficient (`0.0`–`0.95`) scaling `EPSPERM` telemetry; setting `0` disables permanent set accumulation without affecting TNM |
+| `tpucof` | `float` | `-1.0` (DR) | Explicit sliding COF. Leave negative (`< 0`) so `geom_friction` and `fricmix` remain available for Domain Randomisation |
 
 ### Recommended `<option>` Configuration
 
-For unclipped high-stiffness TPU response at RL timesteps (`dt = 2.0 ms`), pair the **`discrete`** integrator with the **`Newton`** solver and an elliptic friction cone:
+To get unclipped, high-stiffness TPU behaviour at typical RL timesteps (`dt = 2.0 ms`), pair the **`discrete`** integrator with the **`Newton`** solver and an elliptic friction cone:
 
 ```xml
 <option timestep="0.002" integrator="discrete" solver="Newton"
@@ -81,7 +81,7 @@ For unclipped high-stiffness TPU response at RL timesteps (`dt = 2.0 ms`), pair 
 | `m.geom_tpu` | `(ngeom, 20)` | `mjModel` | Compiled constants: `[0] ShoreA`, `[1] compset`, `[2] cof`, `[3] H0`, `[4] E`, `[5] kappa`, `[6] muA`, `[7] muBi`, `[8] muBf`, `[9] muC`, `[10] lambda_lock`, `[11] tauHatA`, `[12] tauHatB`, `[13] mA`, `[14] mB`, `[15] beta`, `[16] a_press`, `[17] wear_k`, `[18] area`, `[19] tan_delta` |
 | `d.geom_tpustate` | `(ngeom, 7)` | `mjData` | Runtime state & telemetry: `[0] muB`, `[1] eps_pA`, `[2] eps_pB`, `[3] eps_perm`, `[4] wear [m^3]`, `[5] stress_max [Pa]`, `[6] clip_ratio [0..1]` |
 
-> **Python import namespace:** To stay drop-in compatible with existing RL frameworks (`mjlab`, `Isaac Lab`, `Gymnasium`, and **VeltoSim Warp**), VeltoSim intentionally keeps the `import mujoco` Python module namespace.
+> **Python import namespace:** To stay drop-in compatible with existing RL frameworks (`mjlab`, `Isaac Lab`, `Gymnasium`, and **VeltoSim Warp**), VeltoSim deliberately keeps the `import mujoco` Python module namespace.
 
 ---
 
@@ -129,7 +129,7 @@ pip install --force-reinstall python/dist/veltosim_core-*.tar.gz
 
 ## Verification (CPU Core)
 
-Run the automated 7-test physics suite or launch the interactive visual drop-test comparison (`elastic` vs `TPU-45A / 75A / 95A`):
+Run the automated 7-test physics suite, or fire up the interactive drop-test demo to compare `elastic` against `TPU-45A / 75A / 95A` side by side:
 
 ```bash
 # Automated C/C++ core verification (7/7 tests)
@@ -163,37 +163,37 @@ python -m mujoco.viewer --mjcf veltolab/scenes/tpu_demo.xml
 
 ## Intended Use Cases
 
-* **Reference `float64` oracle & sim-to-sim validation:** Auditing contact forces, foot slip, wear accumulation, and impact stress peaks before deploying trained RL policies onto hardware.
-* **Companion compiler for VeltoSim Warp:** Parsing custom MJCF attributes into `mjModel.geom_tpu` buffers consumed by GPU rollouts and verifying `float32` GPU parity against `float64` CPU physics.
-* **Footpad & bumper co-design:** Rapidly sweeping Shore A hardness (`45A`–`98A`) and pad thickness to balance shock absorption against stance rigidity in legged robots.
-* **Wear- and impact-aware reward shaping:** Using per-step Archard wear increments (`d.geom_tpustate[:, 4]`) and equivalent stress (`d.geom_tpustate[:, 5]`) to discourage foot scuffing and hard heel strikes.
+- **Reference `float64` oracle & sim-to-sim validation:** Auditing contact forces, foot slip, wear accumulation, and impact stress peaks before pushing trained RL policies onto real hardware.
+- **Companion compiler for VeltoSim Warp:** Parsing custom MJCF attributes into the `mjModel.geom_tpu` buffers consumed by GPU rollouts, and checking `float32` GPU parity against `float64` CPU physics.
+- **Footpad & bumper co-design:** Quickly sweeping Shore A hardness (`45A`–`98A`) and pad thickness to strike the right balance between shock absorption, grip, and stance rigidity on legged robots.
+- **Wear- and impact-aware reward shaping:** Feeding per-step Archard wear increments (`d.geom_tpustate[:, 4]`) and equivalent stress (`d.geom_tpustate[:, 5]`) into your reward function to discourage foot scuffing and harsh heel strikes.
 
 ---
 
 ## Strengths & Trade-offs
 
 **Strengths**
-* **Minimal MJCF friction:** Full TNM hyperelastic–viscoplastic contact requires only `tpushore` (and optionally `tputhickness`), with no external plugins or mesh FEM overhead.
-* **Zero stiffness clipping on `discrete`:** At `dt = 2.0 ms`, stiff compounds (`70A`–`95A`) resolve cleanly (`CLIPRATIO = 0%`) at `~5.8k` 50 Hz RL steps/s per CPU thread on multi-rig scenes.
-* **Non-invasive compatibility:** Non-TPU geoms remain untouched; standard Domain Randomisation over `geom_friction` continues to work natively.
-* **Sub-micron CPU/GPU parity:** Matches **VeltoSim Warp** CUDA kernels to `< 1e-6 m` on sliding benchmarks.
+- **Low-friction MJCF setup:** Full TNM hyperelastic–viscoplastic contact needs only `tpushore` (and optionally `tputhickness`), with no external plugins or heavy mesh FEM overhead.
+- **Zero stiffness clipping on `discrete`:** At `dt = 2.0 ms`, stiff compounds (`70A`–`95A`) resolve cleanly (`CLIPRATIO = 0%`) at `~5.8k` 50 Hz RL steps/s per CPU thread on multi-rig scenes.
+- **Non-invasive compatibility:** Standard non-TPU geoms remain untouched, and normal Domain Randomisation over `geom_friction` continues to work out of the box.
+- **Sub-micron CPU/GPU parity:** Tracks **VeltoSim Warp** CUDA kernels to within `< 1e-6 m` on sliding benchmarks.
 
 **Trade-offs**
-* **Isothermal lumped-contact approximation:** Captures bulk elastomer pad compression rather than full 3D finite-element lattice buckling or thermal self-heating over long duty cycles.
-* **Explicit integrators clip hard elastomers:** Running `Euler` or `implicitfast` at `dt = 2.0 ms` hits MuJoCo's `REFSAFE` ceiling ($\omega_{\max}$) on `70A`–`95A` soles, washing out stiffness differences.
-* **Source build required:** Must be compiled locally rather than installed from PyPI; downstream packages in the same `.venv` should be installed with `--no-deps` so stock `mujoco-core` does not overwrite the VeltoSim wheel.
+- **Isothermal lumped-contact approximation:** Models bulk elastomer pad compression rather than full 3D finite-element lattice buckling or thermal self-heating over long duty cycles.
+- **Explicit integrators clip hard elastomers:** Running `Euler` or `implicitfast` at `dt = 2.0 ms` hits MuJoCo's `REFSAFE` ceiling ($\omega_{\max}$) on `70A`–`95A` soles, washing out stiffness differences between durometers.
+- **Local source build required:** Needs to be compiled from source rather than pulled straight from PyPI; install downstream packages in the same `.venv` with `--no-deps` so stock `mujoco-core` doesn't clobber the VeltoSim wheel.
 
 ---
 
-## Caveats & Operational Notes
+## Operational Caveats
 
-**Always pair TPU contacts with `integrator="discrete"` at `dt = 2.0 ms`.** Under `Euler` or `implicitfast`, stiff TPU pads (`70A`–`95A`) saturate the solver's $\omega_{\max}$ stability ceiling (`CLIPRATIO = 1.0`), making a `95A` sole behave much softer than intended. Inspect `d.geom_tpustate[g, 6]` (`CLIPRATIO`) whenever changing timestep or durometer.
+**Always pair TPU contacts with `integrator="discrete"` at `dt = 2.0 ms`.** Under `Euler` or `implicitfast`, stiff TPU soles (`70A`–`95A`) hit the solver's $\omega_{\max}$ stability ceiling (`CLIPRATIO = 1.0`), making a `95A` pad behave far softer than it should. Keep an eye on `d.geom_tpustate[g, 6]` (`CLIPRATIO`) whenever you tweak the timestep or durometer.
 
-**Reset TPU state between episodes.** Always call `mujoco.mj_resetData(m, d)` (or manually zero `d.geom_tpustate` while restoring slot `0` to `m.geom_tpu[g, 7]`, i.e. $\mu_{Bi}$). Skipping this leaks prior viscoplastic strain and Network B softening into the next episode.
+**Make sure you reset TPU state between episodes.** Always call `mujoco.mj_resetData(m, d)` — or zero `d.geom_tpustate` manually while restoring slot `0` to `m.geom_tpu[g, 7]` ($\mu_{Bi}$). Skip this, and leftover viscoplastic strain and Network B softening will bleed straight into the next episode.
 
-**Do not install `cmake` or `ninja` via `pip` inside the build `.venv`.** During isolated `pip install` of the sdist, `.venv/bin/cmake` can shadow `/usr/bin/cmake` and fail with `ModuleNotFoundError: No module named 'cmake'`. Use the system `apt` packages instead.
+**Don't install `cmake` or `ninja` via `pip` inside the build `.venv`.** During an isolated `pip install` of the sdist, `.venv/bin/cmake` can shadow `/usr/bin/cmake` and blow up with `ModuleNotFoundError: No module named 'cmake'`. Stick with the system `apt` packages instead.
 
-**`EPSPERM` is strictly telemetry.** Permanent compression set (`d.geom_tpustate[g, 3]`) is intentionally excluded from shifting contact penetration distance so RL episode dynamics remain strictly Markovian.
+**Treat `EPSPERM` purely as telemetry.** Permanent compression set (`d.geom_tpustate[g, 3]`) is intentionally kept out of the contact penetration calculation so RL episode dynamics stay strictly Markovian.
 
 ---
 
@@ -208,4 +208,4 @@ python -m mujoco.viewer --mjcf veltolab/scenes/tpu_demo.xml
 
 ## Licence & Upstream Attribution
 
-**VeltoSim** is an independent research physics engine developed by **VeltoLab**, derived from **MuJoCo** (Copyright DeepMind Technologies Limited) and distributed under the **Apache License, Version 2.0**. Original `LICENSE` files, copyright notices, and attribution headers are preserved intact; every modified file carries a prominent modification notice in accordance with Section 4(b) of the Apache 2.0 licence. *MuJoCo* is a trademark of DeepMind Technologies Limited; VeltoSim is not affiliated with or endorsed by DeepMind or Google.
+**VeltoSim** is an independent research physics engine developed by **VeltoLab**, derived from **MuJoCo** (Copyright DeepMind Technologies Limited) and distributed under the **Apache License, Version 2.0**. All original `LICENSE` files, copyright notices, and attribution headers are preserved intact, and every modified file carries a prominent modification notice in line with Section 4(b) of the Apache 2.0 licence. *MuJoCo* is a trademark of DeepMind Technologies Limited; VeltoSim is not affiliated with or endorsed by DeepMind or Google.
